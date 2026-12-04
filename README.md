@@ -18,10 +18,10 @@ The menu-bar gauge can rotate between percentage remaining, time until reset, an
 
 ## Install
 
-Download [CodexGauge 2.5](https://github.com/halfdome/CodexGauge-public/releases/tag/v2.5) for Apple Silicon or Intel Macs running macOS 13 or later:
+Download [CodexGauge 2.5.1](https://github.com/halfdome/CodexGauge-public/releases/tag/v2.5.1) for Apple Silicon or Intel Macs running macOS 13 or later:
 
-- **Installer:** open `CodexGauge-2.5-universal.pkg` and follow the prompts to install in Applications.
-- **ZIP:** unzip `CodexGauge-2.5-universal.zip` and drag CodexGauge to Applications.
+- **Installer:** open `CodexGauge-2.5.1-universal.pkg` and follow the prompts to install in Applications.
+- **ZIP:** unzip `CodexGauge-2.5.1-universal.zip` and drag CodexGauge to Applications.
 
 Quit any older copy before replacing it. Existing settings and local history are preserved. Open CodexGauge from Applications; it appears in the menu bar. An installed official ChatGPT/Codex helper or Codex CLI and your existing ChatGPT sign-in are required. Install the official ChatGPT app for its menu-bar logo and detailed plan labels.
 
@@ -56,7 +56,9 @@ Keep CodexGauge running to notice redeemed tickets, account changes, or revised 
 
 CodexGauge checks configured announcement sources hourly by default. **Settings → Reset Announcements** offers intervals from five minutes to one day.
 
-Default sources include OpenAI News RSS, the Codex changelog RSS, and a third-party RSS mirror of Tibo’s X account (@thsottiaux). Mirror posts are checked against X’s public embed service before they can affect the countdown; no X sign-in is required.
+Default sources include OpenAI News RSS, the Codex changelog RSS, a third-party RSS mirror of Tibo’s X account (@thsottiaux), [Codex Reset Watch](https://reset.aidrivencoder.com/), and [NextReset](https://nextreset.org/). Each source has its own switch under **Settings → Reset Announcements**. Upgrades add the two trackers while preserving existing source selections.
+
+The trackers use their published JSON APIs and cache responses for at least five minutes while the app runs. Tracker summaries, confidence scores, and predicted times are discovery hints: the original X post must be checked through X’s public embed service and provide explicit timing and supported eligibility before it can affect the countdown. No X sign-in is required. Unclear or unverifiable active announcements remain available for review. Completed, banked, inferred, and expired events do not become upcoming automatic resets. Stale tracker data is marked unavailable; NextReset snapshots older than two hours are rejected, and Codex Reset Watch uses its reported freshness limit (capped at two hours).
 
 Only announcements with explicit timing and supported eligibility are used. Vague promises, manual-ticket claim deadlines, and completed resets do not change the countdown. Sources can be unavailable or incomplete, so some announcements may be missed. Previously verified announcement data expires after 48 hours without verification. An announcement is never treated as evidence that your account owns a manual reset ticket.
 
@@ -100,6 +102,8 @@ The built app executable also supports:
 
 - `--check` — read live account usage and ticket metadata.
 - `--check-notifications` — inspect native notification permission and pending reminder dates.
+- `--check-trackers` — check both public tracker APIs without changing settings.
+- `--verify-tracker-menu` — verify both source switches in the running app and check their live data through **Refresh Now**, preserving source selections.
 - `--verify-live-menu` — check the native menu structure, live refresh behavior, and each reminder timing against macOS’s notification store. This check temporarily changes the real reminder choices and restores them before returning.
 
 Build products, credentials, personal runtime data, and extracted vendor resources are excluded from the repository.

@@ -7,11 +7,26 @@ struct AnnouncementSource: Codable, Equatable {
     var enabled: Bool
     static let mirrorURL = "https://x.noodl3.net/thsottiaux/rss"
     static let mirror = AnnouncementSource(name: "Tibo on X (public mirror)", url: mirrorURL, enabled: true)
+    static let resetWatch = AnnouncementSource(name: "Codex Reset Watch", url: "https://reset.aidrivencoder.com/api/v1/reset-status", enabled: true)
+    static let nextReset = AnnouncementSource(name: "NextReset", url: "https://nextreset.org/api/v1/events.json", enabled: true)
+    static let trackers = [resetWatch, nextReset]
     static let defaults = [
         AnnouncementSource(name: "OpenAI News", url: "https://openai.com/news/rss.xml", enabled: true),
         AnnouncementSource(name: "ChatGPT & Codex Changelog", url: "https://learn.chatgpt.com/codex/changelog/rss.xml", enabled: true),
-        mirror
+        mirror, resetWatch, nextReset
     ]
+    static func load(from preferences: UserDefaults = .standard) -> [AnnouncementSource] {
+        let saved = preferences.data(forKey: "announcementSources").flatMap { try? JSONDecoder().decode([Self].self, from: $0) }
+        var sources = (saved ?? defaults).filter { URL(string: $0.url).map(allowed) == true }
+        for (key, additions) in [("addedXMirrorSource", [mirror]), ("addedResetTrackerSourcesV1", trackers)] where !preferences.bool(forKey: key) {
+            for source in additions where !sources.contains(where: { $0.url == source.url }) { sources.append(source) }
+            preferences.set(true, forKey: key)
+        }
+        // Preserve all existing choices, including disabled sources and a full custom source list.
+        if saved != sources, let data = try? JSONEncoder().encode(sources) { preferences.set(data, forKey: "announcementSources") }
+        return sources
+    }
+    var isTracker: Bool { Self.trackers.contains { $0.url == url } }
     static func trustedPost(_ url: URL) -> Bool {
         guard url.scheme == "https", url.host?.lowercased() == "x.com", url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else { return false }
         let parts = url.path.split(separator: "/")
@@ -21,6 +36,7 @@ struct AnnouncementSource: Codable, Equatable {
     static func allowed(_ url: URL) -> Bool {
         guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
         if url.absoluteString == mirrorURL { return true }
+        if trackers.contains(where: { $0.url == url.absoluteString }) { return true }
         return ["openai.com", "www.openai.com", "help.openai.com", "learn.chatgpt.com", "developers.openai.com"].contains(url.host?.lowercased() ?? "")
     }
 }
@@ -217,8 +233,10 @@ enum AnnouncementParser {
     }
 }
 
-enum AnnouncementError: Error { case invalidContent, network, http(Int), tooLarge }
+enum AnnouncementError: Error { case invalidContent, network, http(Int), tooLarge, staleSource }
 final class AnnouncementHTTP: NSObject, URLSessionTaskDelegate {
+    private static let trackerLock = NSLock()
+    private static var trackerResponses: [String: (Date, Data)] = [:]
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(request.url.map { self.allowedRequest($0) } == true ? request : nil)
     }
@@ -228,6 +246,13 @@ final class AnnouncementHTTP: NSObject, URLSessionTaskDelegate {
     }
     func fetch(_ url: URL) throws -> Data {
         guard allowedRequest(url) else { throw AnnouncementError.invalidContent }
+        let isTracker = AnnouncementSource.trackers.contains { $0.url == url.absoluteString }
+        if isTracker {
+            Self.trackerLock.lock()
+            let cached = Self.trackerResponses[url.absoluteString]
+            Self.trackerLock.unlock()
+            if let (date, data) = cached, (0..<300).contains(Date().timeIntervalSince(date)) { return data }
+        }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20; config.timeoutIntervalForResource = 25
         config.httpShouldSetCookies = false; config.httpCookieStorage = nil
@@ -236,7 +261,8 @@ final class AnnouncementHTTP: NSObject, URLSessionTaskDelegate {
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData)
-        request.setValue("Mozilla/5.0 (compatible; CodexGauge/2.2)", forHTTPHeaderField: "User-Agent")
+        request.setValue("CodexGauge/2.5 (+https://github.com/halfdome/CodexGauge-public)", forHTTPHeaderField: "User-Agent")
+        if isTracker { request.setValue("application/json", forHTTPHeaderField: "Accept") }
         let signal = DispatchSemaphore(value: 0), lock = NSLock()
         var result: Result<Data, Error> = .failure(AnnouncementError.network)
         let task = session.dataTask(with: request) { data, response, error in
@@ -250,7 +276,22 @@ final class AnnouncementHTTP: NSObject, URLSessionTaskDelegate {
         task.resume()
         guard signal.wait(timeout: .now() + 27) == .success else { task.cancel(); throw AnnouncementError.network }
         lock.lock(); defer { lock.unlock() }
-        return try result.get()
+        let data = try result.get()
+        if isTracker {
+            Self.trackerLock.lock(); Self.trackerResponses[url.absoluteString] = (Date(), data); Self.trackerLock.unlock()
+        }
+        return data
+    }
+    func verifyPost(_ post: URL) throws -> String {
+        guard AnnouncementSource.trustedPost(post) else { throw AnnouncementError.invalidContent }
+        var components = URLComponents(string: "https://publish.x.com/oembed")!
+        components.queryItems = [URLQueryItem(name: "url", value: post.absoluteString), URLQueryItem(name: "omit_script", value: "true")]
+        let verified = try fetch(components.url!)
+        guard let object = try JSONSerialization.jsonObject(with: verified) as? [String: Any],
+              let author = object["author_url"] as? String, author.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "https://x.com/thsottiaux",
+              let originalURL = object["url"] as? String, originalURL == post.absoluteString,
+              let html = object["html"] as? String, !html.contains("…"), !html.contains("&hellip;") else { throw AnnouncementError.invalidContent }
+        return html
     }
 }
 func checkAnnouncements(sources: [AnnouncementSource], previous: AnnouncementCache, plan: String?) -> AnnouncementCache {
@@ -260,20 +301,15 @@ func checkAnnouncements(sources: [AnnouncementSource], previous: AnnouncementCac
         var record = previous.plan == plan ? previous.records.first { $0.source == source.url } ?? AnnouncementRecord(source: source.url) : AnnouncementRecord(source: source.url)
         do {
             let data = try http.fetch(URL(string: source.url)!)
-            if source.url == AnnouncementSource.mirrorURL {
-                record = try AnnouncementParser.parseMirror(data, source: source, plan: plan, now: Date()) { post in
-                    var components = URLComponents(string: "https://publish.x.com/oembed")!
-                    components.queryItems = [URLQueryItem(name: "url", value: post.absoluteString), URLQueryItem(name: "omit_script", value: "true")]
-                    let verified = try http.fetch(components.url!)
-                    guard let object = try JSONSerialization.jsonObject(with: verified) as? [String: Any],
-                          let author = object["author_url"] as? String, author.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "https://x.com/thsottiaux",
-                          let originalURL = object["url"] as? String, originalURL == post.absoluteString,
-                          let html = object["html"] as? String, !html.contains("…"), !html.contains("&hellip;") else { throw AnnouncementError.invalidContent }
-                    return html
-                }
+            if source.isTracker {
+                record = try TrackerAnnouncements.parse(data, source: source, plan: plan, now: Date(), verify: http.verifyPost)
+            } else if source.url == AnnouncementSource.mirrorURL {
+                record = try AnnouncementParser.parseMirror(data, source: source, plan: plan, now: Date(), verify: http.verifyPost)
             } else { record = try AnnouncementParser.parse(data, source: source, plan: plan, now: Date()) }
         } catch {
+            if source.isTracker { record.events = []; record.reviewURLs = [] }
             if case AnnouncementError.http(let code) = error { record.error = "Unavailable (HTTP \(code))" }
+            else if case AnnouncementError.staleSource = error { record.error = "Source data is out of date" }
             else if case AnnouncementError.invalidContent = error { record.error = "Page format unavailable" }
             else { record.error = "Couldn’t check — will retry" }
         }

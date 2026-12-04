@@ -269,14 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return [5, 15, 60, 120, 360, 1440].contains(value) ? value : 60
     }
     var announcementSources: [AnnouncementSource] {
-        guard let data = UserDefaults.standard.data(forKey: "announcementSources"),
-              let values = try? JSONDecoder().decode([AnnouncementSource].self, from: data) else { return AnnouncementSource.defaults }
-        var sources = values.filter { URL(string: $0.url).map(AnnouncementSource.allowed) == true }
-        if !UserDefaults.standard.bool(forKey: "addedXMirrorSource") {
-            if !sources.contains(where: { $0.url == AnnouncementSource.mirrorURL }) { sources.append(AnnouncementSource.mirror) }
-            if let data = try? JSONEncoder().encode(sources) { UserDefaults.standard.set(data, forKey: "announcementSources"); UserDefaults.standard.set(true, forKey: "addedXMirrorSource") }
-        }
-        return Array(sources.prefix(10))
+        AnnouncementSource.load()
     }
     func archivePastExtraNews(now: Date = Date()) {
         guard announcementEnabled, let plan = snapshot?.plan, announcementCache.plan == plan else { return }
@@ -745,8 +738,9 @@ if CommandLine.arguments.contains("--check-notifications") {
 if CommandLine.arguments.contains("--test-announcements") {
     do { try testAnnouncements(); exit(0) } catch { print(error); exit(1) }
 }
-if CommandLine.arguments.contains("--check-announcements") {
-    let result = checkAnnouncements(sources: AnnouncementSource.defaults, previous: AnnouncementCache(), plan: "pro")
+if CommandLine.arguments.contains("--check-announcements") || CommandLine.arguments.contains("--check-trackers") {
+    let sources = CommandLine.arguments.contains("--check-trackers") ? AnnouncementSource.trackers : AnnouncementSource.defaults
+    let result = checkAnnouncements(sources: sources, previous: AnnouncementCache(), plan: "pro")
     for r in result.records { print("\(r.source): \(r.error ?? "OK"), \(r.events.count) future resets, \(r.reviewURLs.count) to review") }
     exit(result.records.contains { $0.error != nil } ? 1 : 0)
 }
@@ -898,6 +892,12 @@ if CommandLine.arguments.contains("--verify-live-menu") {
     Task { @MainActor in
         do { try await verifyLiveMenu(delegate); exit(0) }
         catch { print("Live menu check failed: \(error)"); exit(1) }
+    }
+}
+if CommandLine.arguments.contains("--verify-tracker-menu") {
+    Task { @MainActor in
+        do { try await verifyLiveTrackerMenu(delegate); exit(0) }
+        catch { print("Live tracker check failed: \(error)"); exit(1) }
     }
 }
 withExtendedLifetime(delegate) { app.run() }

@@ -1,4 +1,5 @@
 func testAnnouncements() throws {
+    try testTrackerAnnouncements()
     let now = ExtraResetEvent.date("2026-10-29T19:00:00Z")!
     let url = "https://openai.com/index/test-announcement"
     let good = "We will reset Codex usage for all Pro users on October 31, 2026 at 5 PM PDT."
